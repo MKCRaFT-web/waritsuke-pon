@@ -110,7 +110,7 @@
     if (result.touchesEdge || result.count > w * h * 0.9) throw new Error('範囲が画像の端まで広がりました。囲みが開いている可能性があります。手動で指定してください。');
     const loops = contours(result.selected, w, h);
     if (!loops.length) throw new Error('輪郭を取得できませんでした');
-    return { polygon: simplify(loops[0], 1), holes: loops.slice(1), count: result.count, width: w, height: h, mode, gap };
+    return { polygon: cleanContour(loops[0], 4), rawPolygon: loops[0], holes: loops.slice(1), count: result.count, width: w, height: h, mode, gap };
   }
   function simplify(points, tolerance) {
     function chain(pts) {
@@ -145,5 +145,21 @@
     }
     return true;
   }
-  return { colors, colorId, classify, extract, contours, area, closeMask, simplify, isSimple };
+  // Always derive from the original contour, never from an already reduced result.
+  // Fall back to a finer tolerance if reduction would introduce an intersection.
+  function cleanContour(points, tolerance = 4) {
+    for (let t = Math.max(0, tolerance); t >= 0.5; t /= 2) {
+      const reduced = simplify(points, t);
+      if (reduced.length <= 600 && isSimple(reduced) && Math.sign(area(reduced)) === Math.sign(area(points))) return reduced;
+    }
+    return points.map(p => ({...p}));
+  }
+  function deleteVertex(points, index) {
+    if (!Number.isInteger(index) || index < 0 || index >= points.length) throw new Error('削除する点を選んでください。');
+    if (points.length <= 3) throw new Error('施工範囲には最低3点が必要です。');
+    const next = points.filter((_, i) => i !== index).map(p => ({...p}));
+    if (Math.abs(area(next)) < 1e-6 || Math.sign(area(next)) !== Math.sign(area(points)) || !isSimple(next)) throw new Error('この点を削除すると輪郭が交差するか、範囲がつぶれます。点の位置を調整してください。');
+    return next;
+  }
+  return { colors, colorId, classify, extract, contours, area, closeMask, simplify, isSimple, cleanContour, deleteVertex };
 });
