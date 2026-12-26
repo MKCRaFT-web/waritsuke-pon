@@ -57,7 +57,7 @@ def main():
             if os.environ.get('CHROMIUM_EXECUTABLE'):
                 args['executable_path'] = os.environ['CHROMIUM_EXECUTABLE']
             browser = p.chromium.launch(**args)
-            context = browser.new_context(viewport={'width': 1100, 'height': 1000})
+            context = browser.new_context(viewport={'width': 1100, 'height': 1000}, has_touch=True)
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda e: errors.append(str(e)))
@@ -85,6 +85,11 @@ def main():
             assert page.locator('#assistApply').is_disabled()
             page.locator('#assistHoles').check()
             assert page.locator('#assistApply').is_enabled()
+            page.select_option('#assistCleanup', '8')
+            assert not page.locator('#assistChecked').is_checked()
+            assert page.locator('#assistApply').is_disabled()
+            page.locator('#assistChecked').check()
+            page.locator('#assistHoles').check()
             page.select_option('#assistMaterial', 'sheet')
             assert page.locator('#assistApply').is_disabled()
             page.select_option('#assistMaterial', 'tile')
@@ -118,6 +123,33 @@ def main():
             assert before['inputs'] == after['inputs']
             assert after['grid']['confirmed'] and after['grid']['visible']
             assert after['mmPerLocalPx'] == 1
+            # Add a synthetic redundant point, select it by a real touch, delete,
+            # delete again down to a triangle, and undo both deletions.
+            page.set_viewport_size({'width':390,'height':844})
+            page.evaluate("""() => {
+                const saved=WaritsukeBridge.snapshot(), pts=saved.model.polyPoints;
+                pts.splice(1,0,{x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2});
+                saved.section='poly'; WaritsukeBridge.restore(saved);
+            }""")
+            original = page.evaluate('WaritsukeBridge.snapshot().model.polyPoints')
+            page.locator('#polyEditBtn').click()
+            point = page.evaluate('photoLocalToStage(model.polyPoints[1])')
+            page.touchscreen.tap(point['x'],point['y'])
+            page.wait_for_function("document.getElementById('deletePointBtn').textContent === '点2を削除'")
+            if os.environ.get('WARITSUKE_TEST_SCREENSHOT'):
+                page.screenshot(path=os.environ['WARITSUKE_TEST_SCREENSHOT'])
+            page.locator('#deletePointBtn').click()
+            assert page.evaluate('model.polyPoints.length') == 4
+            page.locator('#deletePointBtn').click()
+            assert page.evaluate('model.polyPoints.length') == 3
+            assert page.locator('#deletePointBtn').is_disabled()
+            page.locator('#pointUndoBtn').click()
+            assert page.evaluate('model.polyPoints.length') == 4
+            page.locator('#pointUndoBtn').click()
+            assert page.evaluate('model.polyPoints') == original
+            assert page.evaluate('mmPerLocalPx') == 1
+            page.locator('#pointDoneBtn').click()
+            page.locator('#polyEditDoneBtn').click()
             # New page has no calibration; revisiting page 2 restores its own state.
             page.evaluate("document.getElementById('drawingAssistBtn').click()")
             wait_ready(page)
@@ -150,7 +182,7 @@ def main():
             assert page.evaluate('WaritsukeBridge.snapshot().mmPerLocalPx') == 0
             assert not errors, errors
             browser.close()
-            print('PASS: PDF pages, candidate consent, hole protection, material guard, grid, persistence, page isolation, corrupt-file recovery, image input, mobile layout')
+            print('PASS: PDF pages, candidate consent, cleanup controls, hole protection, material guard, touch point selection, deletion, multi-step undo, minimum 3 points, grid, persistence, page isolation, corrupt-file recovery, image input, mobile layout')
     finally:
         server.shutdown()
 
