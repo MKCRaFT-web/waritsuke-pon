@@ -1,0 +1,78 @@
+/* Reuses the existing beta rectangle-clipping calculation. Units: mm. */
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.Layout=factory();})(globalThis,function(){
+'use strict';
+function clipPolygonToRect(polyPts, rx0, ry0, rx1, ry1) {
+  let output = polyPts;
+  const edges = [
+    { inside: (p) => p.x >= rx0, intersect: (a,b) => intersectWithVertical(a,b,rx0) },
+    { inside: (p) => p.x <= rx1, intersect: (a,b) => intersectWithVertical(a,b,rx1) },
+    { inside: (p) => p.y >= ry0, intersect: (a,b) => intersectWithHorizontal(a,b,ry0) },
+    { inside: (p) => p.y <= ry1, intersect: (a,b) => intersectWithHorizontal(a,b,ry1) },
+  ];
+
+  for (const edge of edges) {
+    const input = output;
+    output = [];
+    if (!input || input.length === 0) break;
+    let S = input[input.length - 1];
+    for (const E of input) {
+      const Ein = edge.inside(E);
+      const Sin = edge.inside(S);
+      if (Ein) {
+        if (!Sin) output.push(edge.intersect(S, E));
+        output.push(E);
+      } else if (Sin) {
+        output.push(edge.intersect(S, E));
+      }
+      S = E;
+    }
+  }
+  return output;
+
+  function intersectWithVertical(a,b,x){
+    const dx=b.x-a.x;
+    if (Math.abs(dx)<1e-9) return {x,y:a.y};
+    const t=(x-a.x)/dx;
+    return {x,y:a.y+(b.y-a.y)*t};
+  }
+
+  function intersectWithHorizontal(a,b,y){
+    const dy=b.y-a.y;
+    if (Math.abs(dy)<1e-9) return {x:a.x,y};
+    const t=(y-a.y)/dy;
+    return {x:a.x+(b.x-a.x)*t,y};
+  }
+}
+
+
+const area=p=>Math.abs(p.reduce((a,v,i)=>{const n=p[(i+1)%p.length];return a+v.x*n.y-n.x*v.y;},0))/2;
+const bounds=p=>({x0:Math.min(...p.map(v=>v.x)),x1:Math.max(...p.map(v=>v.x)),y0:Math.min(...p.map(v=>v.y)),y1:Math.max(...p.map(v=>v.y))});
+const rotate=(p,a)=>({x:p.x*Math.cos(a)-p.y*Math.sin(a),y:p.x*Math.sin(a)+p.y*Math.cos(a)});
+function direction(p){let x=0,y=0,total=0; p.forEach((v,i)=>{const n=p[(i+1)%p.length],l=Math.hypot(n.x-v.x,n.y-v.y),a=Math.atan2(n.y-v.y,n.x-v.x); x+=l*Math.cos(4*a);y+=l*Math.sin(4*a);total+=l;});return {angle:Math.atan2(y,x)/4,confidence:total?Math.hypot(x,y)/total:0};}
+function score(poly,holes,w,h,ox,oy,details=false){
+ const b=bounds(poly), startX=Math.floor((b.x0-ox)/w),endX=Math.ceil((b.x1-ox)/w),startY=Math.floor((b.y0-oy)/h),endY=Math.ceil((b.y1-oy)/h);
+ if((endX-startX)*(endY-startY)>12000)throw Error('細かすぎる割付です。入力した長さと床材サイズを確認してください。');
+ let count=0,cut=0,narrow=0,min=Infinity,cells=[];
+ for(let iy=startY;iy<endY;iy++)for(let ix=startX;ix<endX;ix++){
+  const x=ix*w+ox,y=iy*h+oy,p=clipPolygonToRect(poly,x,y,x+w,y+h);
+  const used=area(p)-holes.reduce((a,r)=>a+area(clipPolygonToRect(r,x,y,x+w,y+h)),0);
+  if(used<1e-5)continue;count++;const partial=used<w*h-1e-4;
+  let thin=false;if(partial){cut++;const bb=bounds(p),span=Math.min(bb.x1-bb.x0,bb.y1-bb.y0);min=Math.min(min,span);thin=span<50;if(thin)narrow++;}
+  if(details)cells.push({x,y,partial,thin});
+ }
+ return {ox,oy,count,cut,narrow,min:Number.isFinite(min)?min:null,cells};
+}
+async function variants(poly,holes,w,h,anchor,progress=()=>{}){
+ if(![w,h].every(v=>Number.isFinite(v)&&v>=10&&v<=5000)||poly.length<3||!area(poly))throw Error('床材サイズと施工範囲を確認してください。');
+ const b=bounds(poly),cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2;
+ const work=(Math.ceil((b.x1-b.x0)/w)+2)*(Math.ceil((b.y1-b.y0)/h)+2)*(poly.length+holes.reduce((n,p)=>n+p.length,0))*64;if(work>60000000)throw Error('この範囲は計算量が多いため、範囲を小さく分けてください。');
+ const centered=[];for(const dx of [0,w/2])for(const dy of [0,h/2])centered.push(score(poly,holes,w,h,cx+dx,cy+dy));
+ centered.sort((a,b)=>a.narrow-b.narrow||(b.min??Infinity)-(a.min??Infinity)||a.count-b.count);const balanced=centered[0];
+ let best=balanced;
+ for(let i=0;i<8;i++){for(let j=0;j<8;j++){const c=score(poly,holes,w,h,b.x0+i*w/8,b.y0+j*h/8);if(c.count<best.count||c.count===best.count&&(c.narrow<best.narrow||c.narrow===best.narrow&&c.cut<best.cut))best=c;}progress((i+1)/8);await new Promise(r=>setTimeout(r,0));}
+ const aligned=score(poly,holes,w,h,anchor?.x??b.x0,anchor?.y??b.y0);
+ const choices=[{...balanced,title:'バランス',description:'外接範囲の中心を基準に、両端をそろえる案'},{...best,title:'枚数を抑える',description:'探索した位置の中で、使用枚数が少ない案'},{...aligned,title:anchor?'指定位置に合わせる':'壁際からそろえる',description:anchor?'指定した位置に目地の交点を合わせる案':'左上の外接位置に目地を合わせる案。入口は指定できます'}];
+ const distinct=[];for(const c of choices){const same=distinct.find(v=>Math.abs(Math.sin(Math.PI*(v.ox-c.ox)/w))<1e-6&&Math.abs(Math.sin(Math.PI*(v.oy-c.oy)/h))<1e-6);if(same){same.also=(same.also||[]).concat(c.title);}else distinct.push({...c,...score(poly,holes,w,h,c.ox,c.oy,true)});}return distinct;
+}
+return {area,bounds,rotate,direction,score,variants,clip:clipPolygonToRect};
+});

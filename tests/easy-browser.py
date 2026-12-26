@@ -1,0 +1,56 @@
+"""Guided flow integration checks with synthetic drawings only."""
+import os,tempfile
+from pathlib import Path
+from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+from functools import partial
+from threading import Thread
+import fitz
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+class Quiet(SimpleHTTPRequestHandler):
+ def log_message(self,*args):pass
+server=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(ROOT)))
+Thread(target=server.serve_forever,daemon=True).start()
+with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
+ doc=fitz.open()
+ for n in range(2):
+  pg=doc.new_page(width=600,height=400);pg.draw_rect(fitz.Rect(80,60,500,300),color=None,fill=(.9,.7,.8))
+  if n:pg.draw_rect(fitz.Rect(200,140,260,200),color=None,fill=(1,1,1))
+ pdf=Path(temp)/'test.pdf';doc.save(pdf)
+ dim=fitz.open();sheet=dim.new_page(width=600,height=460)
+ sheet.draw_rect(fitz.Rect(80,60,500,300),color=None,fill=(.9,.7,.8))
+ for x0,x1,y,value in [(80,500,330,4200),(80,320,365,2400),(80,260,400,1800)]:
+  sheet.draw_line((x0,y),(x1,y))
+  for x in [x0,x1]:sheet.draw_line((x,y-5),(x,y+5))
+  txt=str(value);sheet.insert_text(((x0+x1)/2-fitz.get_text_length(txt,fontsize=10)/2,y-8),txt,fontsize=10)
+ dimfile=Path(temp)/'dimensioned.pdf';dim.save(dimfile)
+ browser=p.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox'])
+ context=browser.new_context(viewport={'width':390,'height':844},has_touch=True,accept_downloads=True)
+ page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ vendor=Path(os.environ['WARITSUKE_TEST_VENDOR'])
+ page.route('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/*',lambda r:r.fulfill(path=str(vendor/r.request.url.rsplit('/',1)[-1])))
+ page.goto(f'http://127.0.0.1:{server.server_port}/next/')
+ page.locator('#demo').click();page.wait_for_function("document.querySelector('#regions').children.length>0 && !document.querySelector('#demo').disabled")
+ assert page.locator('#generate').is_disabled()
+ page.locator('#regionOk').check();page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
+ assert 1<=page.locator('.choice').count()<=3
+ page.locator('.choice').last.click()
+ with page.expect_download() as dl:page.locator('#export').click()
+ assert dl.value.suggested_filename=='waritsuke-plan.png'
+ assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ page.screenshot(path=str(ROOT.parent/'tmp/easy-mobile.png'),full_page=True)
+ page.locator('#back').click();page.locator('#length').fill('0');assert page.locator('#generate').is_disabled()
+ # Imported PDF pages reset confirmation and dimensions, preserve inner exclusion.
+ page.locator('#file').set_input_files(pdf);page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='test.pdf'")
+ assert page.locator('#length').input_value()==''
+ assert not page.locator('#regionOk').is_checked()
+ page.locator('#page').select_option('2');page.wait_for_function("!document.querySelector('#page').disabled")
+ page.locator('#regionOk').check();page.locator('#length').fill('4200');page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
+ assert '9.72' in page.locator('#resultNote').inner_text() or '9.7' in page.locator('#resultNote').inner_text(),page.locator('#resultNote').inner_text()
+ page.locator('#file').set_input_files(dimfile)
+ page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='dimensioned.pdf'")
+ assert '3か所' in page.locator('#scaleHint').inner_text(),page.locator('#scaleHint').inner_text()
+ assert abs(float(page.locator('#length').input_value())-4200)<20
+ assert not errors,errors
+ print('PASS: mobile sample, generated variants, selection, PNG, validation, PDF pages and exclusion.');browser.close()
+server.shutdown()
