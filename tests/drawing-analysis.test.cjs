@@ -45,6 +45,40 @@ test('pastel colors are detected but black and white are ignored', () => {
 test('crossing polygons and repeated nonadjacent vertices are rejected', () => {
   assert.equal(A.isSimple([{x:0,y:0},{x:10,y:10},{x:0,y:10},{x:10,y:0}]), false);
 });
+test('standard cleanup removes shallow raster teeth while retaining the room corners', () => {
+  const points = [{x:0,y:0}];
+  for (let x=5; x<100; x+=5) points.push({x,y:x%10===0?0:1});
+  points.push({x:100,y:0},{x:100,y:80},{x:0,y:80});
+  const result = A.cleanContour(points,4);
+  assert.equal(result.length,4);
+  assert.equal(Math.abs(A.area(result)),8000);
+  assert.equal(A.isSimple(result),true);
+});
+test('cleanup preserves a deep recess and a narrow passage', () => {
+  const points = [{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:70,y:100},{x:70,y:30},{x:60,y:30},{x:60,y:100},{x:0,y:100}];
+  const result = A.cleanContour(points,4);
+  assert.deepEqual(result,points);
+});
+test('changing cleanup strength derives from the untouched original contour', () => {
+  const points = [{x:0,y:0},{x:30,y:0},{x:32,y:2},{x:34,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}];
+  const original = structuredClone(points), fine = A.cleanContour(points,1);
+  const strong = A.cleanContour(points,8);
+  assert.ok(strong.length<fine.length);
+  assert.deepEqual(points,original);
+  assert.deepEqual(A.cleanContour(points,1),fine);
+});
+test('deleting a selected middle vertex is non-mutating and keeps remaining coordinates', () => {
+  const points=[{x:0,y:0},{x:50,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}];
+  const next=A.deleteVertex(points,1);
+  assert.deepEqual(next,[points[0],points[2],points[3],points[4]]);
+  assert.equal(points.length,5);
+});
+test('deletion rejects fewer than three vertices, invalid selection and collapsed area', () => {
+  const triangle=[{x:0,y:0},{x:100,y:0},{x:0,y:100}];
+  assert.throws(()=>A.deleteVertex(triangle,0),/3点/);
+  assert.throws(()=>A.deleteVertex(triangle,-1),/選んで/);
+  assert.throws(()=>A.deleteVertex([{x:0,y:0},{x:50,y:0},{x:100,y:0},{x:50,y:100}],3),/つぶれ/);
+});
 
 // Run the real beta geometry functions against cases missed by corner-only checks.
 const html = fs.readFileSync(require.resolve('../beta/index.html'), 'utf8');
