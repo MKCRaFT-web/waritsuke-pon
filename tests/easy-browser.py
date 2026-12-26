@@ -34,11 +34,19 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  assert page.locator('#generate').is_disabled()
  page.locator('#regionOk').check();page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
  assert 1<=page.locator('.choice').count()<=3
+ canvas=page.locator('#drawing');canvas.scroll_into_view_if_needed();box=canvas.bounding_box()
+ page.touchscreen.tap(box['x']+box['width']*.375,box['y']+box['height']*(250/600))
+ import re
+ values=[int(v.replace(',','')) for v in re.findall(r'：([\d,]+) mm',page.locator('#measureValues').inner_text())]
+ assert all(abs(a-b)<30 for a,b in zip(values,[2000,4000,1500,2500])),values
+ before=page.locator('#measureValues').inner_text()
  page.locator('.choice').last.click()
+ assert page.locator('#measureValues').inner_text()==before
  with page.expect_download() as dl:page.locator('#export').click()
  assert dl.value.suggested_filename=='waritsuke-plan.png'
  assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
  page.screenshot(path=str(ROOT.parent/'tmp/easy-mobile.png'),full_page=True)
+ page.locator('#clearMeasure').click();assert 'まだ選ばれていません' in page.locator('#measureValues').inner_text()
  page.locator('#back').click();page.locator('#length').fill('0');assert page.locator('#generate').is_disabled()
  # Imported PDF pages reset confirmation and dimensions, preserve inner exclusion.
  page.locator('#file').set_input_files(pdf);page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='test.pdf'")

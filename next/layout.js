@@ -74,5 +74,32 @@ async function variants(poly,holes,w,h,anchor,progress=()=>{}){
  const choices=[{...balanced,title:'バランス',description:'外接範囲の中心を基準に、両端をそろえる案'},{...best,title:'枚数を抑える',description:'探索した位置の中で、使用枚数が少ない案'},{...aligned,title:anchor?'指定位置に合わせる':'壁際からそろえる',description:anchor?'指定した位置に目地の交点を合わせる案':'左上の外接位置に目地を合わせる案。入口は指定できます'}];
  const distinct=[];for(const c of choices){const same=distinct.find(v=>Math.abs(Math.sin(Math.PI*(v.ox-c.ox)/w))<1e-6&&Math.abs(Math.sin(Math.PI*(v.oy-c.oy)/h))<1e-6);if(same){same.also=(same.also||[]).concat(c.title);}else distinct.push({...c,...score(poly,holes,w,h,c.ox,c.oy,true)});}return distinct;
 }
-return {area,bounds,rotate,direction,score,variants,clip:clipPolygonToRect};
+// Measure to the first boundary along the layout axes, including excluded holes.
+function wallDistances(point,poly,holes=[]){
+ const eps=1e-7, rings=[poly,...holes];
+ function inside(p,ring){let yes=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+  const a=ring[i],b=ring[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)yes=!yes;
+ }return yes;}
+ for(const ring of rings)for(let i=0;i<ring.length;i++){
+  const a=ring[i],b=ring[(i+1)%ring.length],dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy;
+  const t=len?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/len)):0;
+  if(Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy)<eps)return null;
+ }
+ if(!inside(point,poly)||holes.some(h=>inside(point,h)))return null;
+ const result={};
+ for(const [name,axis,sign] of [['left','x',-1],['right','x',1],['up','y',-1],['down','y',1]]){
+  const other=axis==='x'?'y':'x';let distance=Infinity;
+  for(const ring of rings)for(let i=0;i<ring.length;i++){
+   const a=ring[i],b=ring[(i+1)%ring.length],delta=b[other]-a[other];
+   if(Math.abs(delta)<eps){if(Math.abs(a[other]-point[other])<eps)for(const v of [a,b]){const d=(v[axis]-point[axis])*sign;if(d>=-eps)distance=Math.min(distance,Math.max(0,d));}continue;}
+   const t=(point[other]-a[other])/delta;if(t < -eps || t > 1+eps)continue;
+   const d=(a[axis]+t*(b[axis]-a[axis])-point[axis])*sign;
+   if(d>=-eps)distance=Math.min(distance,Math.max(0,d));
+  }
+  if(!Number.isFinite(distance))return null;
+  result[name]={distance,end:{...point,[axis]:point[axis]+sign*distance}};
+ }
+ return result;
+}
+return {area,bounds,rotate,direction,score,variants,wallDistances,clip:clipPolygonToRect};
 });
