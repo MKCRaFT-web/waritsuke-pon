@@ -1,0 +1,12 @@
+const test=require('node:test'),assert=require('node:assert/strict'),L=require('../next/layout.js');
+const rect=(x,y,w,h)=>[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
+test('exact rectangle has correct tile count and no cuts',()=>{const s=L.score(rect(0,0,1000,1000),[],500,500,0,0,true);assert.equal(s.count,4);assert.equal(s.cut,0);});
+test('hole removes whole tiles and subtracts partial cells',()=>{const p=rect(0,0,1500,1500),h=rect(500,500,500,500);assert.equal(L.score(p,[h],500,500,0,0).count,8);assert.equal(L.score(p,[rect(550,550,200,200)],500,500,0,0).cut,1);});
+test('narrow strip with all corners outside is retained',()=>{const s=L.score(rect(50,200,800,20),[],500,500,0,0,true);assert.equal(s.count,2);assert.equal(s.narrow,2);});
+test('concave area is conserved by reused clipping algorithm',()=>{const p=[{x:0,y:0},{x:1500,y:0},{x:1500,y:300},{x:300,y:300},{x:300,y:1200},{x:0,y:1200}];let a=0;for(let x=0;x<1500;x+=200)for(let y=0;y<1200;y+=200)a+=L.area(L.clip(p,x,y,x+200,y+200));assert.ok(Math.abs(a-L.area(p))<1e-5);});
+test('dominant direction follows rotated walls',()=>{const d=L.direction(rect(0,0,1000,2000).map(p=>L.rotate(p,.2)));assert.ok(Math.abs(d.angle-.2)<1e-6);assert.ok(d.confidence>.99);});
+test('variants deduplicate equal offsets, include exact anchor and save search objective',async()=>{const p=rect(0,0,3100,2400),anchor={x:127,y:91};const v=await L.variants(p,[],457,457,anchor);assert.ok(v.length<=3);const a=v.find(v=>v.title==='指定位置に合わせる');assert.equal(a.ox,127);assert.equal(a.oy,91);const best=v.find(v=>v.title==='枚数を抑える');if(best)assert.ok(best.count<=v[0].count);});
+test('extreme grids are rejected before allocating cells',()=>{assert.throws(()=>L.score(rect(0,0,1e6,1e6),[],10,10,0,0),/細かすぎる/);});
+const P=require('../next/pdf-scale.js');
+test('scale requires three agreeing dimensions with different lengths',()=>{assert.equal(P.consensus([{value:1000,ratio:2},{value:2000,ratio:2}]),null);assert.equal(P.consensus([{value:1000,ratio:2},{value:1000,ratio:2},{value:1000,ratio:2}]),null);assert.equal(P.consensus([{value:1000,ratio:2},{value:2000,ratio:2.01},{value:3000,ratio:2.005}]).ratio,2.005);});
+test('competing scale groups are not certified',()=>{assert.equal(P.consensus([1,2].flatMap(ratio=>[1000,2000,3000].map(value=>({ratio,value})))),null);});
