@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>割付ポンッ！ - 図面アシスト試作</title>
   <link rel="stylesheet" href="drawing-assist.css" />
-  <script src="drawing-analysis.js"></script>
+  <script src="drawing-analysis.js?v=2"></script>
 
   <script src="https://unpkg.com/konva@9/konva.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
@@ -299,6 +299,10 @@
       padding: 0 10px;
     }
 
+    #pointEditControls { flex-basis:100%; gap:6px; }
+    #zoomHud #deletePointBtn, #zoomHud #pointUndoBtn { min-height:44px; height:auto; font-size:14px; }
+    #zoomHud #deletePointBtn { background:#b23340; }
+    #zoomHud button:disabled { opacity:.4; }
     #zoomHud.base-mini{
       padding: 4px 6px;
       gap: 6px;
@@ -645,6 +649,10 @@
       <button id="pointNextBtn">次点▶</button>
       <button id="pointDoneBtn">点完了</button>
       <button id="gridReEditBtn">グリッド再調整</button>
+      <div id="pointEditControls" style="display:none;">
+        <button id="deletePointBtn" type="button" disabled>選択点を削除</button>
+        <button id="pointUndoBtn" type="button" disabled>1手戻す</button>
+      </div>
     </div>
   </div>
 
@@ -880,10 +888,14 @@ const scaleLine = new Konva.Line({
 const zoomGroup = new Konva.Group({ listening: false });
 const zoomClipCircle = new Konva.Circle({ radius: 85, stroke: "#fff", strokeWidth: 2, fill: "#000", listening: false });
 const zoomContent = new Konva.Image({ listening: false });
+const zoomImageClip = new Konva.Group({ listening: false, clipFunc(ctx) {
+  ctx.beginPath(); ctx.arc(0, 0, 85, 0, Math.PI * 2);
+} });
+zoomImageClip.add(zoomContent);
 const zoomCrossH = new Konva.Line({ points: [-20, 0, 20, 0], stroke: "#0f0", strokeWidth: 2, listening: false });
 const zoomCrossV = new Konva.Line({ points: [0, -20, 0, 20], stroke: "#0f0", strokeWidth: 2, listening: false });
 
-zoomGroup.add(zoomClipCircle, zoomContent, zoomCrossH, zoomCrossV);
+zoomGroup.add(zoomClipCircle, zoomImageClip, zoomCrossH, zoomCrossV);
 zoomLayer.add(zoomGroup);
 
 photoGroup.add(bgImage);
@@ -951,6 +963,7 @@ let baseInfoExpanded = false;
 let suppressSnapForNudge = false;
 let dpadActiveButton = null;
 let undoState = null;
+const undoHistory = [];
 let gridPreviewScale = 1;
 let rangeTouchGesture = null;
 let suppressRangeTouchTap = false;
@@ -988,6 +1001,8 @@ function dpadCenterLabel() {
 }
 
 function saveUndoState(reason = "") {
+  if (undoState) undoHistory.push(undoState);
+  if (undoHistory.length > 39) undoHistory.shift();
   undoState = {
     reason,
     alignPoints: model.alignPoints.map((p) => ({ ...p })),
@@ -1018,7 +1033,7 @@ function applyUndoState() {
     gridTransformer.forceUpdate();
     uiLayer.batchDraw();
   }
-  undoState = null;
+  undoState = undoHistory.pop() || null;
   return true;
 }
 
@@ -1036,6 +1051,7 @@ baseSummaryToggle.addEventListener("click", () => {
 });
 
 function updateUiChips() {
+  updatePointEditControls();
   document.getElementById("chipFile").textContent = bgImage.image() ? "図面: 読込済み" : "図面: 読込前";
   document.getElementById("chipScale").textContent = mmPerLocalPx ? `縮尺: ${mmPerLocalPx.toFixed(3)} mm/px` : "縮尺: 未確定";
   document.getElementById("chipPoly").textContent = model.polyPoints.length >= 3 ? "範囲: 完了" : "範囲: 未完了";
@@ -1345,10 +1361,6 @@ function updateZoom(pos) {
 
   zoomContent.rotation(photoGroup.rotation());
 
-  zoomContent.clipFunc((ctx) => {
-    ctx.arc(0, 0, 85, 0, Math.PI * 2);
-  });
-
   zoomLayer.batchDraw();
 }
 
@@ -1428,6 +1440,7 @@ function isRangePointMode() {
 }
 
 function updatePointUiVisibility() {
+  updatePointEditControls();
   const zoomInBtn = document.getElementById("zoomInBtn");
   const zoomOutBtn = document.getElementById("zoomOutBtn");
   const zoomResetBtn = document.getElementById("zoomResetBtn");
@@ -1453,6 +1466,45 @@ function getPolyPointIndexFromKey(pointKey) {
   const info = parsePointKey(pointKey);
   if (!info || info.type !== "poly" || !isFinite(info.index)) return -1;
   return info.index;
+}
+
+function updatePointEditControls() {
+  const controls = document.getElementById("pointEditControls");
+  const editable = mode === "drawing" || mode === "polyAdjust";
+  const index = getPolyPointIndexFromKey(activePointKey);
+  controls.style.display = editable && zoomHudMode === "point" ? "flex" : "none";
+  const button = document.getElementById("deletePointBtn");
+  button.textContent = editable && index >= 0 ? `点${index + 1}を削除` : "選択点を削除";
+  button.disabled = !editable || index < 0 || index >= model.polyPoints.length || model.polyPoints.length <= 3;
+  document.getElementById("pointUndoBtn").disabled = !editable || !undoState;
+}
+
+function deleteSelectedPolyPoint() {
+  if (!(mode === "drawing" || mode === "polyAdjust")) return;
+  const index = getPolyPointIndexFromKey(activePointKey);
+  let next;
+  try { next = DrawingAnalysis.deleteVertex(model.polyPoints, index); }
+  catch (error) { setStatus(error.message, null); return; }
+  saveUndoState("point-delete");
+  model.polyPoints = next;
+  activePointKey = makePointKey("poly", Math.min(index, next.length - 1));
+  activePointNode = null;
+  clearDpadRepeat();
+  renderOverlay();
+  if (gridGroup.visible()) updateGrid();
+  focusPointByKey(activePointKey);
+  setStatus(`点${index + 1}を削除しました（残り${next.length}点）。1手戻すで復元できます。`, null);
+}
+
+function undoPointEdit() {
+  if (!(mode === "drawing" || mode === "polyAdjust") || !applyUndoState()) return;
+  activePointNode = null;
+  renderOverlay();
+  if (gridGroup.visible()) updateGrid();
+  if (getPolyPointIndexFromKey(activePointKey) >= 0) focusPointByKey(activePointKey);
+  else { showZoomHud("point"); setDpadVisible(false); }
+  updatePointEditControls();
+  setStatus("1手戻し: 点の編集を元に戻しました", null);
 }
 
 function focusPolyPointByOffset(offset) {
@@ -1493,7 +1545,9 @@ function showBaseMiniHud() {
   zoomHud.classList.add("base-mini");
   leftDock.classList.add("base-mini-mode");
   zoomHud.style.display = "flex";
-  zoomHud.style.flexWrap = "nowrap";
+  zoomHud.style.flexWrap = "wrap";
+  zoomHud.style.maxWidth = "calc(100vw - 36px)";
+  updatePointEditControls();
 
   document.getElementById("zoomInBtn").style.display = "inline-block";
   document.getElementById("zoomOutBtn").style.display = "inline-block";
@@ -1514,7 +1568,9 @@ function showZoomHud(modeName) {
   clearBaseMiniHud();
   zoomHudMode = modeName;
   zoomHud.style.display = "flex";
-  zoomHud.style.flexWrap = "nowrap";
+  zoomHud.style.flexWrap = "wrap";
+  zoomHud.style.maxWidth = "calc(100vw - 36px)";
+  updatePointEditControls();
 
   const pointDoneBtn = document.getElementById("pointDoneBtn");
   const pointPrevBtn = document.getElementById("pointPrevBtn");
@@ -2938,6 +2994,7 @@ function setupImage(source) {
   lastSnapInfo = "";
   clearDpadRepeat();
   undoState = null;
+  undoHistory.length = 0;
 
   stage.draggable(false);
   hideZoomHud();
@@ -3096,9 +3153,11 @@ document.getElementById("polyBtn").onclick = () => {
 
 document.getElementById("undoBtn").onclick = () => {
   if (applyUndoState()) {
+    activePointNode = null;
     setStatus("1手戻し: 直前の編集状態に戻しました", null);
     renderOverlay();
     if (gridGroup.visible()) updateGrid();
+    if (activePointKey) focusPointByKey(activePointKey);
     return;
   }
   if (model.polyPoints.length > 0) {
@@ -3206,6 +3265,9 @@ document.getElementById("optBtn").onclick = () => optimizeGrid();
 document.getElementById("zoomInBtn").onclick = () => zoomAroundCenter(1.2);
 document.getElementById("zoomOutBtn").onclick = () => zoomAroundCenter(1 / 1.2);
 document.getElementById("zoomResetBtn").onclick = () => resetStageView();
+
+document.getElementById("deletePointBtn").onclick = deleteSelectedPolyPoint;
+document.getElementById("pointUndoBtn").onclick = undoPointEdit;
 
 document.getElementById("pointDoneBtn").onclick = () => {
   if (zoomHud.classList.contains("base-mini")) {
@@ -3653,6 +3715,6 @@ window.WaritsukeBridge = {
   }
 };
 </script>
-<script src="drawing-assist.js"></script>
+<script src="drawing-assist.js?v=2"></script>
 </body>
 </html>
