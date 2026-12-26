@@ -13,6 +13,7 @@
       <div class="assist-controls"><label id="assistPageLabel" hidden>ページ <select id="assistPage"></select></label><span id="assistType"></span></div>
       <div id="assistWork" hidden>
         <div class="assist-controls"><label>拾い方 <select id="assistMethod"><option value="fill">塗りつぶし</option><option value="outline">色線の囲み</option></select></label><label>線の隙間を補う <select id="assistGap"><option value="0">なし</option><option value="1">小さく</option><option value="2">少し広く</option></select></label></div>
+        <div class="assist-controls"><label>点の整理 <select id="assistCleanup"><option value="1">細かく残す</option><option value="4" selected>標準</option><option value="8">強めに整理</option></select></label><span id="assistPointCount" aria-live="polite"></span></div>
         <div id="assistPalette" class="assist-toolbar assist-palette" aria-label="図面の色"></div>
         <p id="assistHint" class="assist-note">色を選び、施工する部分をタップしてください。</p>
         <div class="assist-controls"><button id="assistZoomOut" aria-label="図面を縮小">−</button><button id="assistZoomIn" aria-label="図面を拡大">＋</button><button id="assistZoomFit">全体</button></div>
@@ -71,6 +72,7 @@
     return saveQueue;
   }
   function invalidate() {
+    $('assistPointCount').textContent = '';
     candidate = null; $('assistChecked').checked = false; $('assistHoles').checked = false; $('assistHolesLabel').hidden = true; updateApply(); draw();
   }
   function updateApply() {
@@ -79,7 +81,7 @@
   }
   function setBusy(value) {
     busy = value;
-    for (const id of ['assistPage', 'assistMethod', 'assistGap', 'assistChoose', 'assistHistory']) $(id).disabled = value;
+    for (const id of ['assistPage', 'assistMethod', 'assistGap', 'assistCleanup', 'assistChoose', 'assistHistory']) $(id).disabled = value;
     updateApply();
   }
   function draw() {
@@ -203,8 +205,10 @@
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
     try {
       const found = A.extract(labels, canvas.width, canvas.height, color, x, y, $('assistMethod').value, Number($('assistGap').value));
+      found.polygon = A.cleanContour(found.rawPolygon, Number($('assistCleanup').value));
       if (found.polygon.length > 600 || !A.isSimple(found.polygon)) throw new Error('輪郭が複雑または交差しています。手動で範囲を指定してください。');
       candidate = found;
+      showPointCount();
       $('assistHolesLabel').hidden = !candidate.holes.length;
       notice(`範囲候補を表示しました。${candidate.holes.length ? '赤い抜け部分があります。柱や吹抜けならこの候補は取り込まず、手動で範囲を分けてください。' : '壁際・出入口・施工対象を確認してください。'} 線を補った場合や写真は特に境界を確認してください。`);
       draw();
@@ -214,6 +218,19 @@
   $('assistPage').onchange = () => renderPage(Number($('assistPage').value));
   $('assistMethod').onchange = () => { invalidate(); hint(); notice('施工する部分をもう一度タップしてください。'); };
   $('assistGap').onchange = () => { invalidate(); notice('隙間の補正量を変えました。施工する部分をもう一度タップしてください。'); };
+  function showPointCount() {
+    const fine = A.cleanContour(candidate.rawPolygon, 1).length;
+    $('assistPointCount').textContent = `細かな輪郭 ${fine}点 → 候補 ${candidate.polygon.length}点`;
+  }
+  $('assistCleanup').onchange = () => {
+    if (!candidate) return;
+    const next = A.cleanContour(candidate.rawPolygon, Number($('assistCleanup').value));
+    if (next.length > 600 || !A.isSimple(next)) { invalidate(); notice('細かな輪郭が複雑なため、取り込めません。整理量を変えて再度タップしてください。', true); return; }
+    candidate.polygon = next;
+    $('assistChecked').checked = false; $('assistHoles').checked = false;
+    showPointCount(); draw(); updateApply();
+    notice('細かな凹凸を整理しました。強めにすると小さな出入りも省略されます。重要な角・出入口が残っているか確認してください。');
+  };
   $('assistChecked').onchange = updateApply; $('assistHoles').onchange = updateApply;
   $('assistMaterial').onchange = () => {
     updateApply();
