@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>割付ポンッ！ - v3.6.3.9 beta</title>
+  <title>割付ポンッ！ - 図面アシスト試作</title>
+  <link rel="stylesheet" href="drawing-assist.css" />
+  <script src="drawing-analysis.js"></script>
 
   <script src="https://unpkg.com/konva@9/konva.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
@@ -617,7 +619,7 @@
           <div class="estimateValue" id="chipReusePair">-</div>
         </div>
         <div class="estimateItem">
-          <div class="estimateLabel">実枚数</div>
+          <div class="estimateLabel">再利用時の概算枚数</div>
           <div class="estimateValue" id="chipReuseTiles">-</div>
         </div>
       </div>
@@ -629,7 +631,9 @@
   <div id="menuSheet" class="glass">
     <button class="menuItem" id="openFileBtn">図面を読み込む</button>
     <button class="menuItem" id="dangerToggleProxyBtn">危険小片 ON/OFF</button>
-    <button class="menuItem" id="saveImageBtn">保存</button>
+    <button class="menuItem" id="drawingAssistBtn">ページ選択・範囲の自動候補</button>
+    <button class="menuItem" id="draftsBtn">保存した作業を開く</button>
+    <button class="menuItem" id="saveImageBtn">割付図を画像保存</button>
   </div>
 
   <div id="leftDock">
@@ -2431,19 +2435,11 @@ function calcSafeBEstimateFromGrid(poly, gx, gy, tileStageW, tileStageH, twMm, t
       const ax = tx + gx;
       const ay = ty + gy;
 
-      const corners = [
-        [ax, ay],
-        [ax + tileStageW, ay],
-        [ax, ay + tileStageH],
-        [ax + tileStageW, ay + tileStageH]
-      ];
-
-      const insideCount = corners.filter((c) => isPointInPoly(c[0], c[1], poly)).length;
       const clipped = clipPolygonToRect(polyObj, ax, ay, ax + tileStageW, ay + tileStageH);
       const clippedAreaPx2 = polygonAreaFromPointObjects(clipped);
       if (!(clipped && clipped.length >= 3) || clippedAreaPx2 <= 0.01) continue;
 
-      if (insideCount >= 4) {
+      if (Math.abs(clippedAreaPx2 - tileStageW * tileStageH) <= tileStageW * tileStageH * 1e-8) {
         fullCount++;
         continue;
       }
@@ -2455,7 +2451,7 @@ function calcSafeBEstimateFromGrid(poly, gx, gy, tileStageW, tileStageH, twMm, t
 
       const wMm = Math.abs(stagePxToMmX(Math.max(0, bb.maxX - bb.minX)));
       const hMm = Math.abs(stagePxToMmY(Math.max(0, bb.maxY - bb.minY)));
-      const clippedAreaMm2 = clippedAreaPx2 * Math.abs(mmPerLocalPx * mmPerLocalPx);
+      const clippedAreaMm2 = clippedAreaPx2 * Math.abs(stagePxToMmX(1) * stagePxToMmY(1));
       const usage = tileAreaMm2 > 0 ? clippedAreaMm2 / tileAreaMm2 : 0;
 
       if (!isFinite(wMm) || !isFinite(hMm) || !isFinite(usage) || wMm <= 0 || hMm <= 0 || usage <= 0) continue;
@@ -2514,7 +2510,6 @@ function updateGrid() {
   const b = getPolyBounds(poly);
   const gx = gridGroup.x();
   const gy = gridGroup.y();
-  const safeB = calcSafeBEstimateFromGrid(poly, gx, gy, tileStageW, tileStageH, twMm, thMm, dangerMm);
 
   const iMin = Math.floor((b.minX - gx) / tileStageW) - GRID_MARGIN_TILES;
   const iMax = Math.ceil((b.maxX - gx) / tileStageW) + GRID_MARGIN_TILES;
@@ -2526,6 +2521,8 @@ function updateGrid() {
     alert(`グリッドが細かすぎます（cells=${cells}）。タイル寸法/縮尺/範囲を見直してください。`);
     return;
   }
+
+  const safeB = calcSafeBEstimateFromGrid(poly, gx, gy, tileStageW, tileStageH, twMm, thMm, dangerMm);
 
   gridGroup.add(new Konva.Rect({
     x:iMin*tileStageW,
@@ -2546,14 +2543,6 @@ function updateGrid() {
       const ax = tx + gx;
       const ay = ty + gy;
 
-      const corners = [
-        [ax, ay],
-        [ax + tileStageW, ay],
-        [ax, ay + tileStageH],
-        [ax + tileStageW, ay + tileStageH]
-      ];
-
-      const insideCount = corners.filter((c) => isPointInPoly(c[0], c[1], poly)).length;
       const clipped = clipPolygonToRect(polyObj, ax, ay, ax + tileStageW, ay + tileStageH);
       const clippedAreaPx2 = polygonAreaFromPointObjects(clipped);
       if (!(clipped && clipped.length >= 3) || clippedAreaPx2 <= 0.01) continue;
@@ -2562,7 +2551,7 @@ function updateGrid() {
       let stroke = "rgba(0,123,255,0.35)";
       let fill = "rgba(0,123,255,0.08)";
 
-      if (dangerOn && dangerMm > 0 && insideCount < 4) {
+      if (dangerOn && dangerMm > 0 && Math.abs(clippedAreaPx2 - tileStageW * tileStageH) > tileStageW * tileStageH * 1e-8) {
         const bb = getBBoxOfPoints(clipped);
 
         if (bb) {
@@ -2798,13 +2787,13 @@ function scoreGridAtPosition(gx, gy){
   for (let i = iMin; i <= iMax; i++) {
     for (let j = jMin; j <= jMax; j++) {
       const tx=i*tileStageW, ty=j*tileStageH, ax=tx+gx, ay=ty+gy;
-      const corners=[[ax,ay],[ax+tileStageW,ay],[ax,ay+tileStageH],[ax+tileStageW,ay+tileStageH]];
-      const insideCount = corners.filter((c) => isPointInPoly(c[0], c[1], poly)).length;
-      if (insideCount===0) continue;
-      if (insideCount<4) partialCount++;
+      const clipped = clipPolygonToRect(polyObj, ax, ay, ax + tileStageW, ay + tileStageH);
+      const clippedArea = polygonAreaFromPointObjects(clipped);
+      if (clippedArea <= 0.01) continue;
+      const isPartial = Math.abs(clippedArea - tileStageW * tileStageH) > tileStageW * tileStageH * 1e-8;
+      if (isPartial) partialCount++;
 
-      if (dangerOn && insideCount < 4 && dangerMm > 0) {
-        const clipped = clipPolygonToRect(polyObj, ax, ay, ax + tileStageW, ay + tileStageH);
+      if (dangerOn && isPartial && dangerMm > 0) {
         const bb = (clipped && clipped.length >= 3) ? getBBoxOfPoints(clipped) : null;
         let isDanger = false;
 
@@ -2914,50 +2903,6 @@ function resetModel() {
   activePointKey = null;
   activePointNode = null;
 }
-
-document.getElementById("fileInput").onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  const reader = new FileReader();
-
-  reader.onload = async function () {
-    if (file.type === "application/pdf") {
-      let hasTrackedPdfLoadResult = false;
-      try {
-        const pdf = await pdfjsLib.getDocument(new Uint8Array(this.result)).promise;
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 2.5 });
-        const canvas = document.createElement("canvas");
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-        setupImage(canvas);
-        if (!hasTrackedPdfLoadResult) {
-          hasTrackedPdfLoadResult = true;
-          trackAppEvent("pdf_loaded", { app_variant: appVariant, result: "success" });
-        }
-      } catch (error) {
-        if (!hasTrackedPdfLoadResult) {
-          hasTrackedPdfLoadResult = true;
-          trackAppEvent("error_pdf_load", {
-            app_variant: appVariant,
-            result: "error",
-            reason: error?.name || "pdf_load_failed"
-          });
-        }
-        alert("PDFの読み込みに失敗しました。別のファイルでお試しください。");
-      }
-    } else {
-      const img = new Image();
-      img.onload = () => setupImage(img);
-      img.src = reader.result;
-    }
-  };
-
-  if (file.type === "application/pdf") reader.readAsArrayBuffer(file);
-  else reader.readAsDataURL(file);
-};
 
 function setupImage(source) {
   bgImage.image(source);
@@ -3649,6 +3594,65 @@ if (!hasSentAppOpen) {
   hasSentAppOpen = true;
   trackAppEvent("app_open", { app_variant: appVariant });
 }
+
+// Import and persistence bridge. Geometry stays in source-image coordinates.
+window.WaritsukeBridge = {
+  load: setupImage,
+  trackPdf(result) { trackAppEvent(result === "success" ? "pdf_loaded" : "error_pdf_load", { app_variant: appVariant, result }); },
+  applyCandidate(points) {
+    saveUndoState("import-candidate");
+    model.polyPoints = points.map(p => ({...p}));
+    model.basePoint = null;
+    gridGroup.visible(false);
+    gridConfirmed = false;
+    setGridPreviewEditing(false);
+    setMode("idle");
+    activePointKey = null;
+    activePointNode = null;
+    renderOverlay();
+    updateUiChips();
+    setActiveSection("poly");
+    setStatus("範囲候補を取り込みました。壁際を調整し、水平・縮尺を確認してください。", null);
+  },
+  snapshot() {
+    return {
+      version: 1,
+      model: structuredClone(model),
+      mmPerLocalPx,
+      photo: { rotation: photoGroup.rotation(), offset: {...photoGroup.offset()} },
+      inputs: Object.fromEntries(["tileWidthInput", "tileHeightInput", "dangerMmInput", "realDistInput"].map(id => [id, document.getElementById(id).value])),
+      grid: { visible: gridGroup.visible(), confirmed: gridConfirmed, scale: gridPreviewScale, origin: stageToPhotoLocal(gridGroup.position()) },
+      dangerOn,
+      section: document.querySelector(".stepTab.active[data-step]")?.dataset.step || "align"
+    };
+  },
+  restore(saved) {
+    if (saved?.version !== 1) return;
+    Object.assign(model, structuredClone(saved.model));
+    mmPerLocalPx = saved.mmPerLocalPx;
+    photoGroup.rotation(saved.photo.rotation);
+    photoGroup.offset(saved.photo.offset);
+    if (saved.photo.offset.x || saved.photo.offset.y) photoGroup.position({x: stage.width()/2, y: stage.height()/2});
+    for (const [id, value] of Object.entries(saved.inputs)) document.getElementById(id).value = value;
+    dangerOn = saved.dangerOn;
+    gridPreviewScale = saved.grid.scale;
+    gridGroup.position(photoLocalToStage(saved.grid.origin));
+    gridGroup.visible(saved.grid.visible);
+    gridConfirmed = saved.grid.confirmed;
+    if (saved.grid.visible) updateGrid();
+    setGridPreviewEditing(saved.grid.visible && !gridConfirmed);
+    setMode(saved.grid.visible && !gridConfirmed ? "gridAdjust" : "idle");
+    if (saved.grid.visible && !gridConfirmed) { dpadMode = "grid"; setDpadVisible(true); }
+    renderOverlay();
+    updateEstimateFromCurrentState();
+    syncDangerUi();
+    updateUiChips();
+    setActiveSection(saved.section);
+    mainLayer.draw();
+    setStatus("保存した作業を復元しました", null);
+  }
+};
 </script>
+<script src="drawing-assist.js"></script>
 </body>
 </html>
