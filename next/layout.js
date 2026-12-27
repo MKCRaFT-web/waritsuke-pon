@@ -49,30 +49,30 @@ const area=p=>Math.abs(p.reduce((a,v,i)=>{const n=p[(i+1)%p.length];return a+v.x
 const bounds=p=>({x0:Math.min(...p.map(v=>v.x)),x1:Math.max(...p.map(v=>v.x)),y0:Math.min(...p.map(v=>v.y)),y1:Math.max(...p.map(v=>v.y))});
 const rotate=(p,a)=>({x:p.x*Math.cos(a)-p.y*Math.sin(a),y:p.x*Math.sin(a)+p.y*Math.cos(a)});
 function direction(p){let x=0,y=0,total=0; p.forEach((v,i)=>{const n=p[(i+1)%p.length],l=Math.hypot(n.x-v.x,n.y-v.y),a=Math.atan2(n.y-v.y,n.x-v.x); x+=l*Math.cos(4*a);y+=l*Math.sin(4*a);total+=l;});return {angle:Math.atan2(y,x)/4,confidence:total?Math.hypot(x,y)/total:0};}
-function score(poly,holes,w,h,ox,oy,details=false){
+function score(poly,holes,w,h,ox,oy,details=false,parts=null){
  const b=bounds(poly), startX=Math.floor((b.x0-ox)/w),endX=Math.ceil((b.x1-ox)/w),startY=Math.floor((b.y0-oy)/h),endY=Math.ceil((b.y1-oy)/h);
  if((endX-startX)*(endY-startY)>12000)throw Error('細かすぎる割付です。入力した長さと床材サイズを確認してください。');
  let count=0,cut=0,narrow=0,min=Infinity,cells=[];
  for(let iy=startY;iy<endY;iy++)for(let ix=startX;ix<endX;ix++){
   const x=ix*w+ox,y=iy*h+oy,p=clipPolygonToRect(poly,x,y,x+w,y+h);
-  const used=area(p)-holes.reduce((a,r)=>a+area(clipPolygonToRect(r,x,y,x+w,y+h)),0);
+  const used=parts?parts.reduce((sum,part)=>sum+area(clipPolygonToRect(part.poly,x,y,x+w,y+h))-part.holes.reduce((v,r)=>v+area(clipPolygonToRect(r,x,y,x+w,y+h)),0),0):area(p)-holes.reduce((a,r)=>a+area(clipPolygonToRect(r,x,y,x+w,y+h)),0);
   if(used<1e-5)continue;count++;const partial=used<w*h-1e-4;
-  let thin=false;if(partial){cut++;const bb=bounds(p),span=Math.min(bb.x1-bb.x0,bb.y1-bb.y0);min=Math.min(min,span);thin=span<50;if(thin)narrow++;}
+  let thin=false;if(partial){cut++;const occupied=parts?parts.flatMap(part=>clipPolygonToRect(part.poly,x,y,x+w,y+h)):p;const bb=bounds(occupied),span=Math.min(bb.x1-bb.x0,bb.y1-bb.y0);min=Math.min(min,span);thin=span<50;if(thin)narrow++;}
   if(details)cells.push({x,y,partial,thin});
  }
  return {ox,oy,count,cut,narrow,min:Number.isFinite(min)?min:null,cells};
 }
-async function variants(poly,holes,w,h,anchor,progress=()=>{}){
- if(![w,h].every(v=>Number.isFinite(v)&&v>=10&&v<=5000)||poly.length<3||!area(poly))throw Error('床材サイズと施工範囲を確認してください。');
+async function variants(poly,holes,w,h,anchor,progress=()=>{},parts=null){
+ if(![w,h].every(v=>Number.isFinite(v)&&v>=10&&v<=5000)||poly.length<3||!(parts?parts.some(p=>area(p.poly)>0):area(poly)))throw Error('床材サイズと施工範囲を確認してください。');
  const b=bounds(poly),cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2;
  const work=(Math.ceil((b.x1-b.x0)/w)+2)*(Math.ceil((b.y1-b.y0)/h)+2)*(poly.length+holes.reduce((n,p)=>n+p.length,0))*64;if(work>60000000)throw Error('この範囲は計算量が多いため、範囲を小さく分けてください。');
- const centered=[];for(const dx of [0,w/2])for(const dy of [0,h/2])centered.push(score(poly,holes,w,h,cx+dx,cy+dy));
+ const centered=[];for(const dx of [0,w/2])for(const dy of [0,h/2])centered.push(score(poly,holes,w,h,cx+dx,cy+dy,false,parts));
  centered.sort((a,b)=>a.narrow-b.narrow||(b.min??Infinity)-(a.min??Infinity)||a.count-b.count);const balanced=centered[0];
  let best=balanced;
- for(let i=0;i<8;i++){for(let j=0;j<8;j++){const c=score(poly,holes,w,h,b.x0+i*w/8,b.y0+j*h/8);if(c.count<best.count||c.count===best.count&&(c.narrow<best.narrow||c.narrow===best.narrow&&c.cut<best.cut))best=c;}progress((i+1)/8);await new Promise(r=>setTimeout(r,0));}
- const aligned=score(poly,holes,w,h,anchor?.x??b.x0,anchor?.y??b.y0);
+ for(let i=0;i<8;i++){for(let j=0;j<8;j++){const c=score(poly,holes,w,h,b.x0+i*w/8,b.y0+j*h/8,false,parts);if(c.count<best.count||c.count===best.count&&(c.narrow<best.narrow||c.narrow===best.narrow&&c.cut<best.cut))best=c;}progress((i+1)/8);await new Promise(r=>setTimeout(r,0));}
+ const aligned=score(poly,holes,w,h,anchor?.x??b.x0,anchor?.y??b.y0,false,parts);
  const choices=[{...balanced,title:'バランス',description:'外接範囲の中心を基準に、両端をそろえる案'},{...best,title:'枚数を抑える',description:'探索した位置の中で、使用枚数が少ない案'},{...aligned,title:anchor?'指定位置に合わせる':'壁際からそろえる',description:anchor?'指定した位置に目地の交点を合わせる案':'左上の外接位置に目地を合わせる案。入口は指定できます'}];
- const distinct=[];for(const c of choices){const same=distinct.find(v=>Math.abs(Math.sin(Math.PI*(v.ox-c.ox)/w))<1e-6&&Math.abs(Math.sin(Math.PI*(v.oy-c.oy)/h))<1e-6);if(same){same.also=(same.also||[]).concat(c.title);}else distinct.push({...c,...score(poly,holes,w,h,c.ox,c.oy,true)});}return distinct;
+ const distinct=[];for(const c of choices){const same=distinct.find(v=>Math.abs(Math.sin(Math.PI*(v.ox-c.ox)/w))<1e-6&&Math.abs(Math.sin(Math.PI*(v.oy-c.oy)/h))<1e-6);if(same){same.also=(same.also||[]).concat(c.title);}else distinct.push({...c,...score(poly,holes,w,h,c.ox,c.oy,true,parts)});}return distinct;
 }
 // Measure to the first boundary along the layout axes, including excluded holes.
 function wallDistances(point,poly,holes=[]){
@@ -101,16 +101,31 @@ function wallDistances(point,poly,holes=[]){
  }
  return result;
 }
+function regionsOverlap(a,b){
+ const aa=bounds(a.poly),bb=bounds(b.poly);if(aa.x1<=bb.x0||bb.x1<=aa.x0||aa.y1<=bb.y0||bb.y1<=aa.y0)return false;
+ const interior=(p,r)=>Boolean(wallDistances(p,r.poly,r.holes));
+ for(const [one,two] of [[a,b],[b,a]])for(let i=0;i<one.poly.length;i++){
+  const p=one.poly[i],q=one.poly[(i+1)%one.poly.length];if(interior(p,two)||interior({x:(p.x+q.x)/2,y:(p.y+q.y)/2},two))return true;
+ }
+ const cross=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+ for(let i=0;i<a.poly.length;i++)for(let j=0;j<b.poly.length;j++){
+  const p=a.poly[i],q=a.poly[(i+1)%a.poly.length],r=b.poly[j],t=b.poly[(j+1)%b.poly.length];
+  if(cross(p,q,r)*cross(p,q,t)<-1e-8&&cross(r,t,p)*cross(r,t,q)<-1e-8)return true;
+ }
+ // Coincident boundaries are treated conservatively as overlapping.
+ return a.poly.every(p=>b.poly.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<1e-7));
+}
 function snapIntersection(point,plan,model){
- if(!wallDistances(point,model.poly,model.holes))return null;
+ const wallsAt=p=>(model.parts||[{poly:model.poly,holes:model.holes}]).map(part=>wallDistances(p,part.poly,part.holes)).find(Boolean);
+ if(!wallsAt(point))return null;
  const ix=Math.round((point.x-plan.ox)/model.w),iy=Math.round((point.y-plan.oy)/model.h);
  let best=null;
  for(let x=ix-1;x<=ix+1;x++)for(let y=iy-1;y<=iy+1;y++){
   const p={x:plan.ox+x*model.w,y:plan.oy+y*model.h},distance=Math.hypot(p.x-point.x,p.y-point.y);
   if(distance>Math.hypot(model.w,model.h)||best&&distance>=best.distance)continue;
-  const walls=wallDistances(p,model.poly,model.holes);if(walls)best={point:p,distances:walls,distance,requested:{...point}};
+  const walls=wallsAt(p);if(walls)best={point:p,distances:walls,distance,requested:{...point}};
  }
  return best;
 }
-return {area,bounds,rotate,direction,score,variants,wallDistances,snapIntersection,clip:clipPolygonToRect};
+return {area,bounds,rotate,direction,score,variants,wallDistances,snapIntersection,regionsOverlap,clip:clipPolygonToRect};
 });

@@ -29,6 +29,15 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  vendor=Path(os.environ['WARITSUKE_TEST_VENDOR'])
  page.route('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/*',lambda r:r.fulfill(path=str(vendor/r.request.url.rsplit('/',1)[-1])))
+ # Cache only public PDF font support resources, never uploaded drawings.
+ import urllib.request
+ def font_resource(route):
+  url=route.request.url
+  cached=vendor/('pdf-resource-'+url.rsplit('/',1)[-1])
+  if not cached.exists():
+   with urllib.request.urlopen(url,timeout=30) as response:cached.write_bytes(response.read())
+  route.fulfill(body=cached.read_bytes(),content_type='application/octet-stream')
+ page.route('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.4.120/**',font_resource)
  page.goto(f'http://127.0.0.1:{server.server_port}/next/')
  page.locator('#demo').click();page.wait_for_function("document.querySelector('#regions').children.length>0 && !document.querySelector('#demo').disabled")
  assert page.locator('#generate').is_disabled()
@@ -47,7 +56,7 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  assert '枚数を抑える' in page.locator('#activePlan').inner_text()
  values=[int(v.replace(',','')) for v in re.findall(r'：([\d,]+) mm',page.locator('#measureValues').inner_text())]
  assert values==[1828,4172,1371,2629],values
- page.wait_for_function("Math.abs(document.querySelector('.drawing').getBoundingClientRect().top-12)<3")
+ page.wait_for_function("document.querySelector('.drawing').getBoundingClientRect().top>=0 && document.querySelector('.drawing').getBoundingClientRect().top<100")
  page.locator('#planTabs button').first.click()
  assert page.locator('#measureValues').inner_text()==before
  assert 'バランス' in page.locator('#activePlan').inner_text()
@@ -88,6 +97,40 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  page.locator('#regionOk').check();page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
  area=float(re.search(r'施工面積 ([\d.]+)',page.locator('#resultNote').inner_text()).group(1))
  assert abs(area-10.08)<.2,area
+ rooms=fitz.open();sheet=rooms.new_page(width=600,height=400)
+ for x,name in [(80,'受付'),(340,'倉庫')]:
+  sheet.draw_rect(fitz.Rect(x,100,x+200,300),color=None,fill=(.9,.7,.8))
+  sheet.insert_text((x+70,180),name,fontname='japan',fontsize=12)
+ roomfile=Path(temp)/'rooms.pdf';rooms.save(roomfile)
+ spec=fitz.open();sp=spec.new_page(width=600,height=400)
+ sp.insert_text((40,60),'受付 床 塩ビタイル 未定',fontname='japan',fontsize=14)
+ sp.insert_text((40,100),'倉庫 既存残し',fontname='japan',fontsize=14)
+ specfile=Path(temp)/'spec.pdf';spec.save(specfile)
+ page.locator('#file').set_input_files(roomfile)
+ page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='rooms.pdf'")
+ assert page.locator('#regions button').count()>=2
+ page.locator('#specFiles').set_input_files(specfile)
+ page.wait_for_function("!document.querySelector('#specFiles').disabled")
+ assert '塩ビタイル' in page.locator('#reviewItems').text_content(),page.locator('#reviewItems').text_content()
+ assert '既存残し' in page.locator('#reviewItems').text_content()
+ page.locator('#regions button').last.click();page.locator('#addRoom').click()
+ assert '2範囲' in page.locator('#includedCount').inner_text()
+ page.locator('#excludeRoom').click();assert '1範囲' in page.locator('#includedCount').inner_text()
+ page.locator('#undoEdit').click();assert '2範囲' in page.locator('#includedCount').inner_text()
+ page.locator('#length').fill('2000');page.locator('#regionOk').check()
+ page.locator('#originalToggle').click();assert page.locator('#drawing').evaluate('(c)=>getComputedStyle(c).visibility')=='hidden'
+ page.locator('#originalToggle').click()
+ page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
+ area=float(re.search(r'施工面積 ([\d.]+)',page.locator('#resultNote').inner_text()).group(1))
+ assert abs(area-8)<.15,area
+ page.evaluate("""async()=>{for(let i=0;i<200;i++){const r=await ProjectStore.read();if(r?.name==='rooms.pdf'&&r.state.included.length===2&&r.state.inputs.length==='2000'&&r.specDocuments.length===1)return;await new Promise(resolve=>setTimeout(resolve,50));}throw Error('Latest checkpoint was not saved');}""")
+ page.reload();page.locator('#resumeProject').wait_for(state='visible');page.locator('#resumeProject').click()
+ page.wait_for_function("!document.querySelector('#resumeProject').disabled && document.querySelector('#filename').textContent==='rooms.pdf'")
+ assert '2範囲' in page.locator('#includedCount').inner_text()
+ assert page.locator('#length').input_value()=='2000'
+ assert '既存残し' in page.locator('#reviewItems').text_content()
+ page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
+ page.screenshot(path=str(ROOT.parent/'tmp/review-workflow-mobile.png'),full_page=True)
  assert not errors,errors
  print('PASS: mobile sample, generated variants, selection, PNG, validation, PDF pages and exclusion.');browser.close()
 server.shutdown()

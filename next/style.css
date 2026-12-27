@@ -6,3 +6,9 @@
 
 #drawingSurface{position:relative;width:100%}#sourcePicture{display:block;width:100%;height:auto}#drawingSurface #drawing{position:absolute;inset:0;width:100%;height:100%}#scaleDialog{width:min(1000px,98vw);max-height:95dvh;border:0;border-radius:16px;padding:18px;overflow:auto;color:#173630}#scaleDialog::backdrop{background:#10271b99}#scaleDialog header{padding:0;position:sticky;top:-18px;z-index:2;background:white}#scaleViewport{overflow:auto;height:45dvh;background:#eef2ef;margin:12px 0}#scaleCanvas{width:100%;height:auto}#scaleInstruction{padding:10px;background:#e7f1ff;color:#124f9a}.scale-tools{display:flex;align-items:center;gap:12px}.scale-tools canvas{width:160px;height:120px;flex-shrink:0;border:1px solid #ccd7d0}.scale-tools p{font-size:13px;margin:4px}.scale-tools button{padding:8px;min-width:38px}#scaleDialog .toolbar button[aria-pressed=true]{background:#ddeaff;border-color:#155fff}@media(max-width:480px){.scale-tools{flex-wrap:wrap}#scaleViewport{height:38dvh}}
 #scaleInstruction{height:92px;overflow:auto;box-sizing:border-box;flex-shrink:0}
+
+#reviewPanel{grid-column:1/-1}#reviewItems{max-height:260px;overflow:auto}#reviewItems details{margin:8px 0;padding:8px 0}#reviewItems blockquote{margin:8px 0;padding:10px;border-left:3px solid #abc5b2;background:#f5f7f5;white-space:pre-wrap;font-size:14px}.review-warning{color:#96411e}#saveStatus{font-size:12px;color:#5b6d65}.room-included{box-shadow:inset 0 -4px #278159}#includedCount{font-weight:bold}#originalToggle[aria-pressed=true]{background:#e0eafd}#reviewPanel label.upload{width:fit-content}
+
+#saveStatus{min-height:20px}
+
+label.upload input[type=file]{display:none}
