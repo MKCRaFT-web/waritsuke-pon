@@ -101,5 +101,16 @@ function wallDistances(point,poly,holes=[]){
  }
  return result;
 }
-return {area,bounds,rotate,direction,score,variants,wallDistances,clip:clipPolygonToRect};
+function snapIntersection(point,plan,model){
+ if(!wallDistances(point,model.poly,model.holes))return null;
+ const ix=Math.round((point.x-plan.ox)/model.w),iy=Math.round((point.y-plan.oy)/model.h);
+ let best=null;
+ for(let x=ix-1;x<=ix+1;x++)for(let y=iy-1;y<=iy+1;y++){
+  const p={x:plan.ox+x*model.w,y:plan.oy+y*model.h},distance=Math.hypot(p.x-point.x,p.y-point.y);
+  if(distance>Math.hypot(model.w,model.h)||best&&distance>=best.distance)continue;
+  const walls=wallDistances(p,model.poly,model.holes);if(walls)best={point:p,distances:walls,distance,requested:{...point}};
+ }
+ return best;
+}
+return {area,bounds,rotate,direction,score,variants,wallDistances,snapIntersection,clip:clipPolygonToRect};
 });
