@@ -38,10 +38,19 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  page.touchscreen.tap(box['x']+box['width']*.375,box['y']+box['height']*(250/600))
  import re
  values=[int(v.replace(',','')) for v in re.findall(r'：([\d,]+) mm',page.locator('#measureValues').inner_text())]
- assert all(abs(a-b)<30 for a,b in zip(values,[2000,4000,1500,2500])),values
+ assert values==[2086,3914,1315,2686],values
  before=page.locator('#measureValues').inner_text()
+ pixels=page.locator('#drawing').evaluate('(c)=>c.toDataURL()')
  page.locator('.choice').last.click()
+ assert page.locator('#measureValues').inner_text()!=before
+ assert page.locator('#drawing').evaluate('(c)=>c.toDataURL()')!=pixels
+ assert '枚数を抑える' in page.locator('#activePlan').inner_text()
+ values=[int(v.replace(',','')) for v in re.findall(r'：([\d,]+) mm',page.locator('#measureValues').inner_text())]
+ assert values==[1828,4172,1371,2629],values
+ page.wait_for_function("Math.abs(document.querySelector('.drawing').getBoundingClientRect().top-12)<3")
+ page.locator('#planTabs button').first.click()
  assert page.locator('#measureValues').inner_text()==before
+ assert 'バランス' in page.locator('#activePlan').inner_text()
  with page.expect_download() as dl:page.locator('#export').click()
  assert dl.value.suggested_filename=='waritsuke-plan.png'
  assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
