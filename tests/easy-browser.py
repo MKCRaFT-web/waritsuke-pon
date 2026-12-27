@@ -68,6 +68,26 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='dimensioned.pdf'")
  assert '3か所' in page.locator('#scaleHint').inner_text(),page.locator('#scaleHint').inner_text()
  assert abs(float(page.locator('#length').input_value())-4200)<20
+ assert page.locator('#sourcePicture').evaluate('(img)=>img.naturalWidth')>=3000
+ assert page.locator('#drawing').evaluate('(c)=>c.width')<=900
+ old_length=page.locator('#length').input_value()
+ page.locator('#edge').click();page.locator('#scaleCancel').click()
+ assert page.locator('#length').input_value()==old_length
+ page.locator('#edge').click()
+ scale_canvas=page.locator('#scaleCanvas');scale_canvas.scroll_into_view_if_needed();box=scale_canvas.bounding_box()
+ page.touchscreen.tap(box['x']+box['width']*(50/600),box['y']+box['height']*(30/460))
+ assert '②' in page.locator('#scaleInstruction').inner_text()
+ page.touchscreen.tap(box['x']+box['width']*(550/600),box['y']+box['height']*(30/460))
+ assert '③' in page.locator('#scaleInstruction').inner_text()
+ page.locator('#scaleLength').fill('5000')
+ assert page.locator('#scaleApply').is_enabled()
+ page.locator('#scaleA').click();page.locator('#scaleRight').click()
+ page.screenshot(path=str(ROOT.parent/'tmp/scale-picker-mobile.png'),full_page=True)
+ page.locator('#scaleApply').click()
+ assert page.locator('#length').input_value()=='5000'
+ page.locator('#regionOk').check();page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
+ area=float(re.search(r'施工面積 ([\d.]+)',page.locator('#resultNote').inner_text()).group(1))
+ assert abs(area-10.08)<.2,area
  assert not errors,errors
  print('PASS: mobile sample, generated variants, selection, PNG, validation, PDF pages and exclusion.');browser.close()
 server.shutdown()
