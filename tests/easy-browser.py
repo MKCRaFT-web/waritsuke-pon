@@ -9,6 +9,12 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 class Quiet(SimpleHTTPRequestHandler):
  def log_message(self,*args):pass
+def set_dimension(page,a,b,value):
+ page.locator('#edge').click()
+ cv=page.locator('#scaleCanvas');cv.scroll_into_view_if_needed()
+ for x,y in [a,b]:
+  box=cv.bounding_box();page.mouse.click(box['x']+box['width']*x,box['y']+box['height']*y)
+ page.locator('#scaleLength').fill(str(value));page.locator('#scaleApply').click()
 server=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(ROOT)))
 Thread(target=server.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
@@ -71,12 +77,14 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  assert page.locator('#length').input_value()==''
  assert not page.locator('#regionOk').is_checked()
  page.locator('#page').select_option('2');page.wait_for_function("!document.querySelector('#page').disabled")
+ set_dimension(page,(80/600,60/400),(500/600,60/400),4200)
  page.locator('#regionOk').check();page.locator('#length').fill('4200');page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
  assert '9.72' in page.locator('#resultNote').inner_text() or '9.7' in page.locator('#resultNote').inner_text(),page.locator('#resultNote').inner_text()
  page.locator('#file').set_input_files(dimfile)
  page.wait_for_function("!document.querySelector('#file').disabled && document.querySelector('#filename').textContent==='dimensioned.pdf'")
- assert '3か所' in page.locator('#scaleHint').inner_text(),page.locator('#scaleHint').inner_text()
+ assert '4,200 mm' in page.locator('#scaleHint').inner_text(),page.locator('#scaleHint').inner_text()
  assert abs(float(page.locator('#length').input_value())-4200)<20
+ assert page.locator('#drawing').evaluate('(c)=>Array.from(c.getContext("2d").getImageData(200,495,1,1).data).slice(0,3)')==[21,95,255]
  assert page.locator('#sourcePicture').evaluate('(img)=>img.naturalWidth')>=3000
  assert page.locator('#drawing').evaluate('(c)=>c.width')<=900
  old_length=page.locator('#length').input_value()
@@ -113,11 +121,17 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as p:
  page.wait_for_function("!document.querySelector('#specFiles').disabled")
  assert '塩ビタイル' in page.locator('#reviewItems').text_content(),page.locator('#reviewItems').text_content()
  assert '既存残し' in page.locator('#reviewItems').text_content()
+ page.locator('#editScope').click()
+ for selector in ['#drawing','#addRoom','#excludeRoom','#outline','#finish','#scopeDone']:
+  box=page.locator(selector).bounding_box();assert box['y']>=0 and box['y']+box['height']<=845,(selector,box)
  page.locator('#regions button').last.click();page.locator('#addRoom').click()
  assert '2範囲' in page.locator('#includedCount').inner_text()
  page.locator('#excludeRoom').click();assert '1範囲' in page.locator('#includedCount').inner_text()
  page.locator('#undoEdit').click();assert '2範囲' in page.locator('#includedCount').inner_text()
- page.locator('#length').fill('2000');page.locator('#regionOk').check()
+ page.screenshot(path=str(ROOT.parent/'tmp/scope-editor-mobile.png'))
+ page.locator('#scopeDone').click()
+ set_dimension(page,(80/600,100/400),(280/600,100/400),2000)
+ page.locator('#regionOk').check()
  page.locator('#originalToggle').click();assert page.locator('#drawing').evaluate('(c)=>getComputedStyle(c).visibility')=='hidden'
  page.locator('#originalToggle').click()
  page.locator('#generate').click();page.wait_for_selector('#results:not([hidden])')
