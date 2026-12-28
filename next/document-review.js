@@ -7,5 +7,21 @@ function rows(items){const result=[];for(const item of items.filter(i=>i.text.tr
 function summarize(items,source,page){return rows(items).filter(r=>materialPattern.test(r.text.normalize('NFKC'))).map(r=>({text:r.text,source,page,...facts(r.text),positions:r.items.map(i=>({x:i.x,y:i.y,w:i.w,h:i.h}))}));}
 function inside(p,ring){let yes=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)yes=!yes;}return yes;}
 function associate(region,items){const local=items.filter(i=>inside({x:i.x+i.w/2,y:i.y-i.h/2},region.polygon)&&!region.holes.some(h=>inside({x:i.x+i.w/2,y:i.y-i.h/2},h)));const relevant=local.filter(i=>materialPattern.test(i.text.normalize('NFKC')));const parsed=facts(relevant.map(i=>i.text).join(' '));const names=local.map(i=>i.text.trim()).filter(s=>/室|廊下|玄関|受付|待合|便所|トイレ|倉庫|厨房|施術|スペース|バックヤード/.test(s)&&s.length<35);return {...parsed,name:names.slice(0,2).join(' / '),evidence:relevant.map(i=>i.text),needsReview:parsed.uncertain||parsed.kinds.length!==1||parsed.excluded};}
-return {facts,rows,summarize,associate};
+function assessScope(region,items,width,height){
+ const xs=region.polygon.map(p=>p.x),ys=region.polygon.map(p=>p.y),b={x0:Math.min(...xs),x1:Math.max(...xs),y0:Math.min(...ys),y1:Math.max(...ys)};
+ const local=items.filter(t=>t.x+t.w/2>=b.x0-12&&t.x+t.w/2<=b.x1+12&&t.y-t.h/2>=b.y0-12&&t.y-t.h/2<=b.y1+12).map(t=>t.text).join(' ').normalize('NFKC');
+ const evidence=associate(region,items),rectangle=region.polygon.length===4,ratio=region.count/(width*height);
+ const explicit=/凡例|仕様書|仕様表|仕上表|仕上げ表|特記仕様|材料表|記号一覧|品番一覧/.test(local);
+ const sample=rectangle&&ratio<.06&&!evidence.name&&/タイル|長尺|巾木|幅木|品番|未定|見切/.test(local);
+ if(explicit||sample)return {eligible:false,automatic:false};
+ return {eligible:true,automatic:!evidence.excluded&&(Boolean(evidence.name)||ratio>.08)};
+}
+function reduceNoiseHoles(holes,outerArea){
+ const area=p=>Math.abs(p.reduce((s,a,i)=>{const b=p[(i+1)%p.length];return s+a.x*b.y-b.x*a.y;},0))/2;
+ if(holes.length<=30)return {holes,ignored:0};
+ const tiny=holes.filter(p=>area(p)<=9),sum=tiny.reduce((s,p)=>s+area(p),0);
+ if(sum>outerArea*.03)return {holes,ignored:0};
+ return {holes:holes.filter(p=>area(p)>9),ignored:tiny.length};
+}
+return {facts,rows,summarize,associate,assessScope,reduceNoiseHoles};
 });
